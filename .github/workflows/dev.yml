@@ -2,6 +2,11 @@ name: Dev Build and Release
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (leave blank to use Makefile TAG)"
+        required: false
+        default: ""
 
 jobs:
   build-and-release:
@@ -69,18 +74,26 @@ jobs:
           rm -rf download0
           zip -9 download0.dat.zip download0.dat
 
-      - name: Get Version
+      - name: Get Version and Tag
         id: get_version
         run: |
-          VERSION=$(make print-version BUILD_TYPE=dev)
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
-          LAST_STABLE_TAG=$(git tag --sort=-creatordate | grep -v "\-dev\-" | grep -v "^${VERSION}$" | head -n 1)
-          echo "last_stable_tag=${LAST_STABLE_TAG}" >> $GITHUB_OUTPUT
+          VERSION=$(make -s print-version BUILD_TYPE=dev)
+          MAKEFILE_TAG=$(make -s print-tag BUILD_TYPE=dev)
+          if [ -n "${{ github.event.inputs.release_tag }}" ]; then
+            TAG_NAME="${{ github.event.inputs.release_tag }}"
+          else
+            TAG_NAME="${MAKEFILE_TAG}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          LAST_STABLE_TAG=$(git tag --sort=-creatordate | grep -v "\-dev\-" | grep -v "^${TAG_NAME}$" | head -n 1 || true)
+          echo "last_stable_tag=${LAST_STABLE_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Create Dev Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ steps.get_version.outputs.version }}
+          RELEASE_VERSION: ${{ steps.get_version.outputs.version }}
+          TAG_NAME: ${{ steps.get_version.outputs.tag_name }}
           TARGET_COMMIT: ${{ github.sha }}
           LAST_STABLE_TAG: ${{ steps.get_version.outputs.last_stable_tag }}
           ELFLDR_VER: ${{ steps.build_package.outputs.elfldr_ver }}
@@ -88,8 +101,9 @@ jobs:
           AUTOLOADER_VER: ${{ steps.build_package.outputs.unified_autoloader_ver }}
         run: |
           cat <<EOF > release_notes.md
-          - ### Changelog:
+          ### Changelog:
 
+          **Version**: ${RELEASE_VERSION}
           **Full Changelog (since last stable release)**: https://github.com/${GITHUB_REPOSITORY}/compare/${LAST_STABLE_TAG}...${TAG_NAME}
 
           ---
