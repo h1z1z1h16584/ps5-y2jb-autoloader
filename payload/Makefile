@@ -4,8 +4,8 @@ TARGET := ../build/usb-y2jb-installer.elf
 SRCS := main.c miniz.c
 OBJS := $(SRCS:.c=.o)
 
-CFLAGS := -O2 -std=c11 -Wall -Wextra
-LIBS := -lkernel_sys -lSceSystemService
+CFLAGS += -O2 -std=c11 -Wall -Wextra
+LIBS += -lkernel_sys -lSceSystemService
 
 all: $(TARGET)
 
@@ -19,3 +19,5 @@ $(TARGET): $(OBJS) | ../build
 
 clean:
 	rm -f $(OBJS) $(TARGET)
+
+.PHONY: all clean
