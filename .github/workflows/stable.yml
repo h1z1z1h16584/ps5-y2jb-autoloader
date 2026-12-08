@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to publish/update (e.g. v1.0 or latest)'
-        required: true
-        default: 'v1.0'
+        description: "Release tag to publish (leave blank to use Makefile TAG)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -35,7 +35,7 @@ jobs:
       - name: Get version from Makefile
         id: version
         run: |
-          VERSION=$(make print-version BUILD_TYPE=stable)
+          VERSION=$(make -s print-version BUILD_TYPE=stable)
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "Resolved release version: ${VERSION}"
 
@@ -103,27 +103,36 @@ jobs:
           mv download0.dat build/download0.dat
           ( cd build && zip -9 download0.dat.zip download0.dat )
           ls -lh build/
-          [ -f build/download0.dat ]     || { echo "ERROR: build/download0.dat missing"; exit 1; }
-          [ -f build/download0.dat.zip ] || { echo "ERROR: build/download0.dat.zip missing"; exit 1; }
-          [ -f build/y2jb_update.zip ]   || { echo "ERROR: build/y2jb_update.zip missing"; exit 1; }
+          [ -f build/download0.dat ]         || { echo "ERROR: build/download0.dat missing"; exit 1; }
+          [ -f build/download0.dat.zip ]     || { echo "ERROR: build/download0.dat.zip missing"; exit 1; }
+          [ -f build/y2jb_update.zip ]       || { echo "ERROR: build/y2jb_update.zip missing"; exit 1; }
           [ -f build/usb-y2jb-installer.elf ] || echo "WARN: build/usb-y2jb-installer.elf missing"
+
       - name: Determine Target Tag
         id: target
         run: |
+          MAKEFILE_TAG=$(make -s print-tag BUILD_TYPE=stable)
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          RUN_TAG="build-${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ github.event.inputs.release_tag }}" >> $GITHUB_OUTPUT
+            if [ -n "${{ github.event.inputs.release_tag }}" ]; then
+              echo "tag=${{ github.event.inputs.release_tag }}" >> "$GITHUB_OUTPUT"
+            else
+              echo "tag=${MAKEFILE_TAG}" >> "$GITHUB_OUTPUT"
+            fi
           elif [ "${{ startsWith(github.ref, 'refs/tags/') }}" = "true" ]; then
-            echo "tag=${{ github.ref_name }}" >> $GITHUB_OUTPUT
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=latest" >> $GITHUB_OUTPUT
+            echo "tag=${RUN_TAG}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Publish Release Assets
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.target.outputs.tag }}
-          name: ${{ steps.version.outputs.version }}
-          overwrite_files: true
+          name: "${{ steps.version.outputs.version }} (${{ steps.target.outputs.tag }})"
+          overwrite_files: false
           body: |
             ## ${{ steps.version.outputs.version }}
 
