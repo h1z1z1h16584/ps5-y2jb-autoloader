@@ -1,4 +1,5 @@
 VERSION    := 2.0
+TAG        ?= v$(VERSION)
 
 # Git info for versioning
 GIT_HASH   := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
@@ -30,6 +31,9 @@ y2jb_update.zip: $(SRC_FILES)
 clean:
 	rm -rf build_dir y2jb_update.zip download0.dat download0
 
-.PHONY: all clean print-version
+.PHONY: all clean print-version print-tag
 print-version:
 	@echo $(RELEASE_VERSION)
+
+print-tag:
+	@echo $(TAG)
