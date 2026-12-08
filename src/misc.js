@@ -643,4 +643,3 @@ function start_progress_overlay(total_minutes) {
 
     document.body.appendChild(overlay);
 }
-
