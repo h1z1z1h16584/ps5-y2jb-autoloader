@@ -23,24 +23,25 @@ DEST_DIR="src"
 # Helper to build dependencies from source
 build_source_deps() {
     echo "=== Building dependencies from source ==="
-    
+
     if [ ! -e "third_party/ps5-elfldr/.git" ] || [ ! -e "third_party/ps5-kexp/.git" ]; then
         echo "Error: Submodules are not initialized. Please run: git submodule update --init --recursive" >&2
         exit 1
     fi
-    
+
     # Clean old binaries
-    rm -f "$DEST_DIR"/kexp-*.bin
-    rm -f "$DEST_DIR"/elfldr-ps5-*.elf
-    rm -f "$DEST_DIR"/kexp_v*.bin
-    rm -f "$DEST_DIR"/kexp_v*.bin
-    rm -f "$DEST_DIR"/elfldr*.elf
-    
+    rm -f \
+        "$DEST_DIR"/kexp-*.bin \
+        "$DEST_DIR"/elfldr-ps5-*.elf \
+        "$DEST_DIR"/kexp_v*.bin \
+        "$DEST_DIR"/elfldr*.elf \
+        "$DEST_DIR"/ps5-unified-autoloader*.elf
+
     echo "Building ps5-elfldr..."
     (cd third_party/ps5-elfldr && ./build.sh)
     ELFLDR_VER=$(git -C third_party/ps5-elfldr describe --tags --always)
     cp third_party/ps5-elfldr/elfldr-ps5.elf "$DEST_DIR/elfldr-ps5-${ELFLDR_VER}.elf"
-    
+
     echo "Building ps5-kexp..."
     (cd third_party/ps5-kexp && ./build.sh)
     KEXP_VER=$(git -C third_party/ps5-kexp describe --tags --always)
@@ -58,15 +59,16 @@ build_source_deps() {
         echo "Error: ps5-unified-autoloader build succeeded but no output ELF found." >&2
         exit 1
     fi
-    rm -f "$DEST_DIR"/ps5-unified-autoloader*.elf
     cp "$AUTOLOADER_ELF" "$DEST_DIR/ps5-unified-autoloader.elf"
 
     if [ "${GITHUB_OUTPUT:-}" ]; then
-        echo "elfldr_ver=${ELFLDR_VER}" >> "$GITHUB_OUTPUT"
-        echo "kexp_ver=${KEXP_VER}" >> "$GITHUB_OUTPUT"
-        echo "unified_autoloader_ver=${AUTOLOADER_VER}" >> "$GITHUB_OUTPUT"
+        {
+            echo "elfldr_ver=${ELFLDR_VER}"
+            echo "kexp_ver=${KEXP_VER}"
+            echo "unified_autoloader_ver=${AUTOLOADER_VER}"
+        } >> "$GITHUB_OUTPUT"
     fi
-    
+
     echo "Source build complete."
 }
 
@@ -86,7 +88,7 @@ else
     HAS_KEXP=$(ls "$DEST_DIR"/kexp-*.bin 2>/dev/null | head -n 1)
     HAS_ELFLDR=$(ls "$DEST_DIR"/elfldr-ps5-*.elf 2>/dev/null | head -n 1)
     HAS_AUTOLOADER=$(ls "$DEST_DIR"/ps5-unified-autoloader.elf 2>/dev/null | head -n 1)
-    
+
     if [ -n "$HAS_KEXP" ] && [ -n "$HAS_ELFLDR" ] && [ -n "$HAS_AUTOLOADER" ]; then
         echo "Dependencies already present."
     else
@@ -100,4 +102,4 @@ else
 fi
 
 echo "Creating Y2JB update package..."
-make all BUILD_TYPE=$BUILD_TYPE
+make all BUILD_TYPE="$BUILD_TYPE"
