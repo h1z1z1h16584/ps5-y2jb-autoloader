@@ -9,94 +9,114 @@ cd "$(dirname "$0")/.."
 DEST_DIR="src"
 mkdir -p "$DEST_DIR"
 
-
 echo "Checking for curl..."
-if ! command -v curl &> /dev/null; then
+if ! command -v curl >/dev/null 2>&1; then
     echo "Error: curl is required to download dependencies." >&2
     exit 1
 fi
 
-CURL_CMD=(curl -s)
+CURL_API=(curl -fsSL -H "Accept: application/vnd.github+json")
 if [ -n "${GITHUB_TOKEN:-}" ]; then
-    CURL_CMD+=(-H "Authorization: token $GITHUB_TOKEN")
+    CURL_API+=(-H "Authorization: Bearer $GITHUB_TOKEN")
 elif [ -n "${GH_TOKEN:-}" ]; then
-    CURL_CMD+=(-H "Authorization: token $GH_TOKEN")
+    CURL_API+=(-H "Authorization: Bearer $GH_TOKEN")
 fi
 
+find_submodule_dir() {
+    local name="$1"
+    if [ -e "third_party/$name/.git" ] || [ -d "third_party/$name" ]; then
+        printf '%s\n' "third_party/$name"
+    elif [ -e "$name/.git" ] || [ -d "$name" ]; then
+        printf '%s\n' "$name"
+    else
+        printf '%s\n' ""
+    fi
+}
+
 resolve_dep_release_url() {
-    local submodule_dir="$1"
+    local sub_name="$1"
     local repo="$2"
     local ext_regex="$3"
 
+    local sub_dir
+    sub_dir=$(find_submodule_dir "$sub_name")
+
     local tag=""
-    if [ -e "$submodule_dir/.git" ]; then
-        tag=$(git -C "$submodule_dir" tag --points-at HEAD 2>/dev/null | sort -V | tail -n 1 || true)
+    if [ -n "$sub_dir" ] && [ -e "$sub_dir/.git" ]; then
+        tag=$(git -C "$sub_dir" tag --points-at HEAD 2>/dev/null | sort -V | tail -n 1 || true)
     fi
 
-    local pinned_hash=""
-    pinned_hash=$(git rev-parse ":$submodule_dir" 2>/dev/null | cut -c1-7 || git ls-tree HEAD "$submodule_dir" 2>/dev/null | awk '{print $3}' | cut -c1-7 || true)
+    local full_hash=""
+    local short_hash=""
+    if [ -n "$sub_dir" ]; then
+        full_hash=$(git rev-parse ":$sub_dir" 2>/dev/null || git ls-tree HEAD "$sub_dir" 2>/dev/null | awk '{print $3}' || true)
+        short_hash="${full_hash:0:7}"
+    fi
 
     local url=""
     if [ -n "$tag" ]; then
         local release_json
-        release_json=$("${CURL_CMD[@]}" "https://api.github.com/repos/$repo/releases/tags/$tag" || true)
-        url=$(echo "$release_json" | grep -o "https://github.com/$repo/releases/download/[^\"]*$ext_regex" | head -n 1 || true)
+        release_json=$("${CURL_API[@]}" "https://api.github.com/repos/$repo/releases/tags/$tag" 2>/dev/null || true)
+        url=$(printf '%s' "$release_json" | grep -oE "https://github\.com/$repo/releases/download/[^\"]*$ext_regex" | head -n 1 || true)
     fi
 
-    if [ -z "$url" ] && [ -n "$pinned_hash" ]; then
+    if [ -z "$url" ] && [ -n "$short_hash" ]; then
         local all_releases
-        all_releases=$("${CURL_CMD[@]}" "https://api.github.com/repos/$repo/releases" || true)
-        local matching_tag
-        matching_tag=$(echo "$all_releases" | grep -o "\"tag_name\": \"[^\"]*$pinned_hash[^\"]*\"" | cut -d"\"" -f4 | sort -V | tail -n 1 || true)
-        if [ -n "$matching_tag" ]; then
-            url=$("${CURL_CMD[@]}" "https://api.github.com/repos/$repo/releases/tags/$matching_tag" | grep -o "https://github.com/$repo/releases/download/[^\"]*$ext_regex" | head -n 1 || true)
+        all_releases=$("${CURL_API[@]}" "https://api.github.com/repos/$repo/releases?per_page=50" 2>/dev/null || true)
+        local candidate_tag
+        candidate_tag=$(printf '%s' "$all_releases" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | cut -d'"' -f4 | grep -F "$short_hash" | sort -V | tail -n 1 || true)
+        if [ -n "$candidate_tag" ]; then
+            url=$("${CURL_API[@]}" "https://api.github.com/repos/$repo/releases/tags/$candidate_tag" 2>/dev/null | grep -oE "https://github\.com/$repo/releases/download/[^\"]*$ext_regex" | head -n 1 || true)
         fi
     fi
 
     if [ -z "$url" ]; then
-        echo "Error: Could not retrieve release URL for $repo matching pinned submodule ($tag / $pinned_hash)." >&2
+        echo "Error: Could not retrieve release URL for $repo matching pinned submodule ($tag / $short_hash)." >&2
         exit 1
     fi
 
-    echo "$url"
+    printf '%s\n' "$url"
 }
 
 echo "Resolving release URL for pinned ps5-elfldr..."
-ELFLDR_URL=$(resolve_dep_release_url "third_party/ps5-elfldr" "itsPLK/ps5-elfldr" '\.elf')
+ELFLDR_URL=$(resolve_dep_release_url "ps5-elfldr" "itsPLK/ps5-elfldr" '\.elf')
 
 echo "Resolving release URL for pinned ps5-kexp..."
-KEXP_URL=$(resolve_dep_release_url "third_party/ps5-kexp" "itsPLK/ps5-kexp" '\.bin')
+KEXP_URL=$(resolve_dep_release_url "ps5-kexp" "itsPLK/ps5-kexp" '\.bin')
 
 echo "Targeting ps5-unified-autoloader release v0.1.5-915a65e..."
 AUTOLOADER_TAG="v0.1.5-915a65e"
 AUTOLOADER_REPO="itsPLK/ps5-unified-autoloader"
 
 # Fetch release metadata specifically for tag v0.1.5-915a65e
-RELEASE_JSON=$("${CURL_CMD[@]}" "https://api.github.com/repos/$AUTOLOADER_REPO/releases/tags/$AUTOLOADER_TAG")
-AUTOLOADER_URL=$(echo "$RELEASE_JSON" | grep -o "https://github.com/$AUTOLOADER_REPO/releases/download/[^\"]*\.elf" | head -n 1)
+RELEASE_JSON=$("${CURL_API[@]}" "https://api.github.com/repos/$AUTOLOADER_REPO/releases/tags/$AUTOLOADER_TAG")
+AUTOLOADER_URL=$(printf '%s' "$RELEASE_JSON" | grep -oE "https://github\.com/$AUTOLOADER_REPO/releases/download/[^\"]*\.elf" | head -n 1 || true)
 
 if [ -z "$AUTOLOADER_URL" ]; then
     echo "Error: Could not find .elf asset in release $AUTOLOADER_TAG for $AUTOLOADER_REPO" >&2
     exit 1
 fi
 
-ELFLDR_VER=$(echo "$ELFLDR_URL" | grep -oE 'download/[^/]+' | cut -d'/' -f2)
-KEXP_VER=$(echo "$KEXP_URL" | grep -oE 'download/[^/]+' | cut -d'/' -f2)
-AUTOLOADER_VER=$(echo "$AUTOLOADER_URL" | grep -oE 'download/[^/]+' | cut -d'/' -f2)
+ELFLDR_VER=$(printf '%s' "$ELFLDR_URL" | grep -oE 'download/[^/]+' | cut -d'/' -f2)
+KEXP_VER=$(printf '%s' "$KEXP_URL" | grep -oE 'download/[^/]+' | cut -d'/' -f2)
+AUTOLOADER_VER="$AUTOLOADER_TAG"
 
-if [ "${GITHUB_OUTPUT:-}" ]; then
-    echo "elfldr_ver=${ELFLDR_VER}" >> "$GITHUB_OUTPUT"
-    echo "kexp_ver=${KEXP_VER}" >> "$GITHUB_OUTPUT"
-    echo "unified_autoloader_ver=${AUTOLOADER_VER}" >> "$GITHUB_OUTPUT"
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    {
+        echo "elfldr_ver=${ELFLDR_VER}"
+        echo "kexp_ver=${KEXP_VER}"
+        echo "unified_autoloader_ver=${AUTOLOADER_VER}"
+    } >> "$GITHUB_OUTPUT"
 fi
 
 # Clean old dependency files
 echo "Cleaning old binaries from $DEST_DIR..."
-rm -f "$DEST_DIR"/kexp-*.bin
-rm -f "$DEST_DIR"/elfldr-ps5-*.elf
-rm -f "$DEST_DIR"/kexp_v*.bin
-rm -f "$DEST_DIR"/elfldr*.elf
-rm -f "$DEST_DIR"/ps5-unified-autoloader*.elf
+rm -f \
+    "$DEST_DIR"/kexp-*.bin \
+    "$DEST_DIR"/elfldr-ps5-*.elf \
+    "$DEST_DIR"/kexp_v*.bin \
+    "$DEST_DIR"/elfldr*.elf \
+    "$DEST_DIR"/ps5-unified-autoloader*.elf
 
 ELFLDR_FILE="elfldr-ps5-${ELFLDR_VER}.elf"
 KEXP_FILE="kexp-${KEXP_VER}.bin"
@@ -104,13 +124,13 @@ AUTOLOADER_FILE="ps5-unified-autoloader.elf"
 
 # Download assets
 echo "Downloading $ELFLDR_URL to $DEST_DIR/$ELFLDR_FILE..."
-curl -L -o "$DEST_DIR/$ELFLDR_FILE" "$ELFLDR_URL"
+curl -fsSL -o "$DEST_DIR/$ELFLDR_FILE" "$ELFLDR_URL"
 
 echo "Downloading $KEXP_URL to $DEST_DIR/$KEXP_FILE..."
-curl -L -o "$DEST_DIR/$KEXP_FILE" "$KEXP_URL"
+curl -fsSL -o "$DEST_DIR/$KEXP_FILE" "$KEXP_URL"
 
 echo "Downloading $AUTOLOADER_URL to $DEST_DIR/$AUTOLOADER_FILE..."
-curl -L -o "$DEST_DIR/$AUTOLOADER_FILE" "$AUTOLOADER_URL"
+curl -fsSL -o "$DEST_DIR/$AUTOLOADER_FILE" "$AUTOLOADER_URL"
 
 echo "Successfully downloaded all dependencies!"
 echo "Dependency versions:"
